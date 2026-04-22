@@ -4,8 +4,10 @@ module Whatsapp::EvolutionHandlers::Helpers
   private
 
   def raw_message_id
-    # Para messages.update, o ID vem diretamente como :messageId ou :keyId
-    @raw_message[:messageId] || @raw_message[:keyId] || @raw_message.dig(:key, :id)
+    # Para messages.update, el :keyId es el WhatsApp message ID (coincide con source_id en CRM).
+    # :messageId es el CUID interno de Evolution API y NO coincide con ningún registro del CRM.
+    # Para messages.upsert, usar :key, :id que tambien es el WhatsApp message ID.
+    @raw_message[:keyId] || @raw_message.dig(:key, :id) || @raw_message[:messageId]
   end
 
   def incoming?
