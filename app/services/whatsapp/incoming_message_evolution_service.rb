@@ -66,13 +66,42 @@ class Whatsapp::IncomingMessageEvolutionService < Whatsapp::IncomingMessageBaseS
       contact.update!(name: push_name)
     end
 
-    # Update profile picture if available (optional enhancement for future)
-    if profile_pic_url.present?
-      Rails.logger.debug { "Evolution API: Contact #{phone_number} profile pic available: #{profile_pic_url}" }
-      # Could implement profile picture download/update here
-    end
+    # Update profile picture if available
+    update_contact_avatar(contact, profile_pic_url) if profile_pic_url.present?
   rescue StandardError => e
     Rails.logger.error "Evolution API: Failed to update contact info: #{e.message}"
+  end
+
+  def update_contact_avatar(contact, picture_url)
+    # Skip if URL hasn't changed since last update (WhatsApp signed URLs change
+    # the query string each time but the path is stable enough for our needs).
+    stored = contact.additional_attributes&.dig('profile_pic_url')
+    if stored.present? && stored.split('?').first == picture_url.split('?').first && contact.avatar.attached?
+      Rails.logger.debug { "Evolution API: Avatar URL unchanged for contact #{contact.id}, skipping download" }
+      return
+    end
+
+    Rails.logger.info "Evolution API: Downloading avatar for contact #{contact.id} from: #{picture_url}"
+
+    require 'open-uri'
+    downloaded_image = URI.parse(picture_url).open(read_timeout: 15, open_timeout: 5)
+    filename = "contact_#{contact.id}_#{Time.now.to_i}.jpg"
+
+    contact.avatar.attach(
+      io: downloaded_image,
+      filename: filename,
+      content_type: 'image/jpeg'
+    )
+
+    contact.additional_attributes ||= {}
+    contact.additional_attributes['profile_pic_url'] = picture_url
+    contact.save!
+
+    Rails.logger.info "Evolution API: Avatar attached to contact #{contact.id}"
+  rescue OpenURI::HTTPError, Net::ReadTimeout, Errno::ECONNRESET => e
+    Rails.logger.warn "Evolution API: Could not download avatar for contact #{contact.id} (transient): #{e.class} - #{e.message}"
+  rescue StandardError => e
+    Rails.logger.error "Evolution API: Avatar update failed for contact #{contact.id}: #{e.class} - #{e.message}"
   end
 
   def process_connection_update
